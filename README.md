@@ -234,7 +234,7 @@ iStore（`luci-app-store`）**从源码编译进固件**，开机即用、无需
 | **AN7581 PPE 网桥 FDB 端口卸载修复（内核 932，r26 加回）** | `patches/airoha-6.18/932-...` + `build.sh` `[4.9/7]` | WAN→LAN 下行流出口是网桥主设备 br-lan，被 `airoha_is_valid_gdm_dev()` 拒绝建流表（-EINVAL），高达 88% 下行流量回落 CPU。932 用 `br_fdb_find_port()` 按目的 MAC 解析真实从端口后重建流表；NAS/SMB/BT 大流量场景必需。同为驱动缺陷修复，不改 NAT 行为 |
 | ccache | 两个 workflow + `CONFIG_CCACHE=y` | 仅加快重编、不改变固件内容 |
 
-> DHCP force 也已于 r24 移除，LAN DHCP 行为完全跟随上游默认。r25 加回 931、r26 加回 932、r27 加回 951+947+941，r28 加入 IPTV 组播优化（NOTRACK + br-iptv snooping/querier 成对开），并打开 `flow_offloading=1` + `flow_offloading_hw=1`（上游默认不启用 flowtable，931 需要开关才能生效）；若 IPTV 组播出现卡顿，可单独关闭 `flow_offloading_hw` 验证。
+> DHCP force 也已于 r24 移除，LAN DHCP 行为完全跟随上游默认。r25 加回 931、r26 加回 932、r27 加回 951+947+941，r29 加入 IPTV 组播优化（NOTRACK；br-iptv 显式关 snooping，合并口结构靠泛洪+NOTRACK），并打开 `flow_offloading=1` + `flow_offloading_hw=1`（上游默认不启用 flowtable，931 需要开关才能生效）；若 IPTV 组播出现卡顿，可单独关闭 `flow_offloading_hw` 验证。
 
 ## 八、文件清单
 
@@ -251,7 +251,7 @@ iStore（`luci-app-store`）**从源码编译进固件**，开机即用、无需
 | `patches/airoha-6.18/947-lan/wan-sram-congestion` | pbs05 PR#64：AN7581 QDMA SRAM 拥塞丢包阈值初始化，治突发尾丢包（r27 加回） |
 | `patches/airoha-6.18/941-01/02-...` | pbs05 PR#72：NPU 固件信息 sysfs + IPv6 诊断元数据，配合 airoha-npu 面板（r27 加回） |
 | `files/etc/nftables.d/40-iptv-mcast-notrack.nft` | IPTV 组播 NOTRACK：UDP 组播绕过 conntrack，治 IPTV 播放时 CPU 偏高（r28 新增） |
-| `files/etc/hotplug.d/net/40-iptv-bridge-mcast` | br-iptv 出现时即时开启 snooping+querier（与 zzzz-custom 双保险，r28 新增） |
+| `files/etc/hotplug.d/net/40-iptv-bridge-mcast` | br-iptv 出现时显式关闭 snooping/querier（多 VLAN 合并口结构下 snooping 会拦直播，r29 修正） |
 | `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` | ttyd 网页终端秒退修复（lws 5.1 兼容） |
 | `.github/workflows/build.yml` | XG-040G-MD 云编译 workflow（tag `firmware-rN`，含 ccache/失败兜底） |
 | `.github/workflows/build-hg5382a.yml` | HG5382A 云编译 workflow（tag `hg5382a-rN`，并行 NAND 不打闪存补丁） |
