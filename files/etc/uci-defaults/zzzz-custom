@@ -48,4 +48,14 @@ set firewall.@defaults[0].flow_offloading_hw='1'
 commit firewall
 UCIEOF
 
+# 6) uhttpd 并发请求 3→16（修 LuCI 卡顿）
+#    OpenWrt 默认 max_requests=3，LuCI 多页面并行加载 / 高频 RPC / 状态轮询
+#    时请求排队，表现为网页明显卡顿、状态数字半天刷不出来。
+#    提到 16 对路由器 CPU/内存开销可忽略（web 服务只在管理时使用）。
+uci -q batch <<'UCIEOF'
+set uhttpd.main.max_requests='16'
+set uhttpd.main.max_connections='16'
+commit uhttpd
+UCIEOF
+
 exit 0

@@ -234,19 +234,22 @@ iStore（`luci-app-store`）**从源码编译进固件**，开机即用、无需
 | **AN7581 PPE 网桥 FDB 端口卸载修复（内核 932，r26 加回）** | `patches/airoha-6.18/932-...` + `build.sh` `[4.9/7]` | WAN→LAN 下行流出口是网桥主设备 br-lan，被 `airoha_is_valid_gdm_dev()` 拒绝建流表（-EINVAL），高达 88% 下行流量回落 CPU。932 用 `br_fdb_find_port()` 按目的 MAC 解析真实从端口后重建流表；NAS/SMB/BT 大流量场景必需。同为驱动缺陷修复，不改 NAT 行为 |
 | ccache | 两个 workflow + `CONFIG_CCACHE=y` | 仅加快重编、不改变固件内容 |
 
-> DHCP force 也已于 r24 移除，LAN DHCP 行为完全跟随上游默认。r25 加回 931 卸载修复、r26 加回 932 网桥 FDB 卸载修复，并打开 `flow_offloading=1` + `flow_offloading_hw=1`（上游默认不启用 flowtable，931 需要开关才能生效）；若 IPTV 组播出现卡顿，可单独关闭 `flow_offloading_hw` 验证。
+> DHCP force 也已于 r24 移除，LAN DHCP 行为完全跟随上游默认。r25 加回 931、r26 加回 932、r27 加回 951（桥接 TTL 保护）+ 947（SRAM 拥塞门限）+ 941（NPU 诊断），并打开 `flow_offloading=1` + `flow_offloading_hw=1`（上游默认不启用 flowtable，931 需要开关才能生效）；若 IPTV 组播出现卡顿，可单独关闭 `flow_offloading_hw` 验证。
 
 ## 八、文件清单
 
 | 文件 | 用途 |
 |---|---|
-| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / UPnP 修复 / SkyHigh 补丁 / PPE 卸载修复 931+932 / defconfig / download / make） |
+| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / UPnP 修复 / SkyHigh 补丁 / PPE 卸载修复 931+932+941+947+951 / defconfig / download / make） |
 | `feeds.addon` | 2 行第三方 feed（vantage、airoha） |
 | `config.addon` | 追加到 `.config` 的完整符号（插件、依赖、中文、IP、版本号、ccache；无 BBR/FullCone） |
 | `files/etc/uci-defaults/zzzz-custom` | 首次开机设置（中文/主题/去 hash + flow offload 开关；NAT 保持上游默认） |
 | `patches/971-mtd-spinand-skyhigh-premature-ready.patch` | SkyHigh SPI NAND 二次确认补丁（仅 MD 用，基于 6.18.60，已实测干净应用） |
 | `patches/airoha-6.18/931-net-airoha-fix-wan-ipv6-pppoe-flow-offload.patch` | AN7581 PPE WAN IPv6/PPPoE 卸载修复（两机型通用，r25 加回） |
 | `patches/airoha-6.18/932-net-airoha-ppe-support-bridge-fdb-port-offload.patch` | AN7581 PPE 网桥 FDB 端口卸载修复，补全 WAN→LAN 下行加速（两机型通用，r26 加回） |
+| `patches/airoha-6.18/951-01/02-...` | pbs05 PR#82：桥接流硬件快路径保留 TTL/Hop Limit（932 的安全配套，保护 IPTV 桥接，r27 加回） |
+| `patches/airoha-6.18/947-lan/wan-sram-congestion` | pbs05 PR#64：AN7581 QDMA SRAM 拥塞丢包阈值初始化，治突发尾丢包（r27 加回） |
+| `patches/airoha-6.18/941-01/02-...` | pbs05 PR#72：NPU 固件信息 sysfs + IPv6 诊断元数据，配合 airoha-npu 面板（r27 加回） |
 | `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` | ttyd 网页终端秒退修复（lws 5.1 兼容） |
 | `.github/workflows/build.yml` | XG-040G-MD 云编译 workflow（tag `firmware-rN`，含 ccache/失败兜底） |
 | `.github/workflows/build-hg5382a.yml` | HG5382A 云编译 workflow（tag `hg5382a-rN`，并行 NAND 不打闪存补丁） |
