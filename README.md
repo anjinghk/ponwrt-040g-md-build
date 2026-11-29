@@ -231,6 +231,15 @@ iStore（`luci-app-store`）**从源码编译进固件**，开机即用、无需
 
 > 历史补丁文件均可从本仓库 git 历史（r30 及之前的 commit）找回。r31 编入的包级修复仅有：UPnP counter 正则 + XSS 双修复（`build.sh [3.5/7]`，修上游 LuCI 未合并 bug）、ttyd libwebsockets 5.1 秒退修复（`build.sh [2.1/7]` + 补丁文件）；另有 iStore 源码集成、ccache（仅加快重编）。DHCP force 亦早已于 r24 移除。
 
+## 七·补5、软件源白名单（固件里不出现"莫名其妙的源"）
+
+固件 `/etc/apk/repositories.d/` 的在线源由上游 `include/feeds.mk` 的 `FeedSourcesAppendAPK` 生成：**只有 `CONFIG_FEED_xxx=y` 的 feed 才会写入源行**（`m` 注释、`n` 完全不写）。据此 `build.sh` 有两道闸门：
+
+1. **`[4.5/7]` 白名单设置**（defconfig 之前）：动态读取 `feeds.conf`，凡不在标准源清单（`packages / luci / routing / telephony`，另有 `targets`/`base` 由内核与 `PER_FEED_REPO` 自动带）里的 feed——包括第三方 vantage 和上游自带的 `video`/`pon_drivers`/`pon_userspace`（这三者在官方下载站根本没有对应目录，属于典型"莫名其妙的源"）——一律写 `CONFIG_FEED_xxx=n`。
+2. **defconfig 之后硬终检**：逐条检查 `.config` 中 `CONFIG_FEED_*`，任何非标准 feed 若仍为 `y`/`m`（说明被后续流程覆盖），**立即中止编译**而不是带病出固件。
+
+已验证不受影响的项：第三方 feed 只用于**编译期取源码**，包能否编入固件由 `CONFIG_PACKAGE_*` 决定，与在线源开关无关（r27~r30 云编译均实证）；iStore 本体不安装任何源文件（conffiles 仅 `/etc/config/istore`），装插件走的是系统标准源 + iStore 自己的内部镜像，不改你的软件源列表。
+
 ## 八、文件清单
 
 | 文件 | 用途 |

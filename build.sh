@@ -333,6 +333,28 @@ echo "==> [5/7] make defconfig（自动解析并补全依赖）"
 # files/etc/uci-defaults/zzzz-custom 在首次开机时清理。
 make defconfig
 
+# ---------- 软件源白名单硬校验 ----------
+# include/feeds.mk 的 FeedSourcesAppendAPK 只有 CONFIG_FEED_xxx=y 才会把该
+# feed 的在线源写进固件 /etc/apk/repositories.d/（m 会注释、n 不写）。
+# 这里在 defconfig 之后终检：任何非标准 feed 若仍为 y/m，立即中止编译，
+# 确保固件软件源列表里只出现官方标准源，绝不产生"莫名其妙的源"。
+echo "--- 软件源白名单终检（非标准 feed 必须全部为 n）---"
+STANDARD="packages luci routing telephony"
+FEED_BAD=0
+for line in $(grep -E '^CONFIG_FEED_[A-Za-z0-9_]+=(y|m)$' .config || true); do
+    name="${line#CONFIG_FEED_}"; name="${name%=*}"
+    if ! echo " $STANDARD " | grep -q " $name "; then
+        echo "  错误：非标准 feed 仍为启用状态：$line" >&2
+        FEED_BAD=1
+    fi
+done
+if [ "$FEED_BAD" -ne 0 ]; then
+    echo "错误：软件源白名单被 defconfig 覆盖，固件将出现无效在线源，中止。" >&2
+    exit 1
+fi
+echo "  通过：固件 /etc/apk/repositories.d/ 将只含标准源（targets/base/packages/luci/routing/telephony）"
+grep -E '^CONFIG_FEED_' .config || echo "  （.config 中无任何 CONFIG_FEED_* 残留，也正确——不存在即不写源）"
+
 echo "--- 关键包确认（缺任一即中止，避免白编数小时）---"
 REQUIRED="luci-theme-vantage luci-app-upnp luci-app-ttyd luci-app-wol luci-app-omcproxy luci-app-package-manager luci-app-store miniupnpd-nftables omcproxy ttyd etherwake curl luci-lib-taskd luci-lib-xterm taskd luci-compat"
 MISSING=""
