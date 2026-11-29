@@ -7,9 +7,10 @@
 #   - 版本号代号：build.sh 把 base-files 模板的 %R 换成代号（无 git hash）
 # 故本脚本不再重复设置这些，只处理必须走 UCI/运行时的项。
 #
-# 纯净版说明：本固件 = pbs05/ponwrt 上游原样 + 界面个人化 + 插件集成。
-# 不含任何内核补丁（931/932/941/947/951、SkyHigh 闪存）、不含性能调优
-# （NOTRACK、flow_offloading 开关、uhttpd 并发等），网络栈与上游完全一致。
+# 重新来版说明（r31）：本固件 = pbs05/ponwrt 上游原样 + 6 个插件（vantage/
+# upnp/ttyd/wol/omcproxy/iStore）+ 界面个人化。
+# 不含任何内核补丁与性能调优（NOTRACK、flow_offloading 开关、uhttpd 并发等），
+# 网络栈与上游完全一致。
 
 # 1) 界面强制简体中文（中文语言包已编进固件）
 uci -q set luci.main.lang='zh_cn'

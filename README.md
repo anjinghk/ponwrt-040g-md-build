@@ -2,38 +2,36 @@
 
 主线：[pbs05/ponwrt](https://github.com/pbs05/ponwrt)（基于 ImmortalWrt，Airoha AN7581/AN7583 PON 设备，包管理器为 **apk**）。
 
-同一套配置编译**两台机型**，各自发布独立 Release。两台**底层均用 pbs05/ponwrt 上游原样**（机型定义 / DTS / 分区 / 引导全部照上游），**上层注入同样的定制**（简体中文 / Vantage / 全套插件 / `192.168.100.1`）：
+同一套配置编译**两台机型**，各自发布独立 Release。两台**底层均用 pbs05/ponwrt 上游原样**（机型定义 / DTS / 分区 / 引导全部照上游），**上层注入同样的定制**（简体中文 / Vantage / 插件清单 / `192.168.100.1` / 北京时间）：
 
 | 机型 | 平台 | 闪存 | profile | DEVICE 环境变量 | Release tag |
 |---|---|---|---|---|---|
 | **Nokia XG-040G-MD** | AN7581 | SkyHigh SPI NAND | `nokia_xg-040g-md-ubi` | `nokia_xg-040g-md-ubi`（默认） | `firmware-rN` |
 | **FiberHome HG5382A** | AN7581 | 并行 NAND | `fiberhome_hg5382a` | `fiberhome_hg5382a` | `hg5382a-rN` |
 
-两台均：管理地址 **192.168.100.1**、界面 **简体中文**、主题 **Vantage**、全套插件（含 iStore/UPnP/omcproxy）。
-**r30 起为纯净版**：两台的内核与网络栈均为 **pbs05/ponwrt 上游原样**，不注入任何内核补丁（此前 MD 机的 SkyHigh 闪存补丁也已移除，如该批次出现"伪位翻转"再从历史版本找回）；HG5382A 刷机流程不同（见第七节）。华邦闪存批次可能导致免拆刷机后无法启动的风险已知晓，按此方式编译，不因此做额外改动。
+两台均：管理地址 **192.168.100.1**、界面 **简体中文**、默认主题 **Vantage**、时区 **Asia/Shanghai**、插件清单（UPnP / ttyd / WOL / omcproxy / iStore）。
+**r31 起为"重新来版"**：固件 = **pbs05/ponwrt 上游原样 + 固定插件清单 + 默认主题与时区**，不含 airoha-npu、autoreboot，不含任何内核补丁与性能调优；仅有的两个包级修复见第七节补2/附。HG5382A 刷机流程不同（见第七节）。华邦闪存批次可能导致免拆刷机后无法启动的风险已知晓，按此方式编译，不因此做额外改动。
 
 > 切换机型只需设环境变量 `DEVICE`，其余配置、插件、主题全部共用。若你的机器是 AN7583 的 **XG-040G-MF**，请把 `configs/an7581.config` 换成 `configs/an7583.config`、`DEVICE` 换成 `nokia_xg-040g-mf-ubi`。
 
 ---
 
-## 一、插件去重与改名结果
+## 一、插件清单（r31 重新来版，严格按最终清单）
 
-最初清单里有 1 个重复、1 个笔误，处理后是 **1 个主题 + 6 个应用**；后续追加了 WOL 与 omcproxy。natmap（本机有公网、用不上打洞）与 IPTV（该插件的二层桥方案与实际环境不适配，改用手工脚本）已移除，现为 **1 个主题 + 7 个应用**（标"追加"）：
+固件 = 上游原样 + **1 个主题 + 5 个应用**（`luci-app-package-manager` 为官方 config 默认自带，不占清单名额）：
 
-| # | 你写的 | 处理结果 | 来源 |
+| # | 插件 | 说明 | 来源 |
 |---|---|---|---|
-| 1 | `luci-theme-vantage` | 保留 | 第三方 feed `anothaDev/luci-theme-vantage` |
-| 2 | `luci-app-package-manager` | **保留 1 次**（你写了 2 次）；且官方 `configs/an7581.config` 默认已启用 | ImmortalWrt `luci` feed |
-| 3 | `luci-app-upnp` | 保留 | ImmortalWrt `luci` feed |
-| 4 | `luci-app-autoreboot` | 保留 | ImmortalWrt `luci` feed |
-| 5 | `luci-app-ttyd` | 保留 | ImmortalWrt `luci` feed |
-| 6 | `luci-app-airoha-npu` | 保留 | 第三方 feed `naoki66/luci-app-airoha` |
-| 7 | `luci-app-wol` | **追加**：网络唤醒（你说的"wol push"，社区无此同名包，确认用官方 WOL） | ImmortalWrt `luci` feed |
-| 8 | `luci-app-omcproxy` | **追加**：IGMPv3/MLDv2 组播代理（用于 IPTV 组播，自带 LuCI 界面） | PonWrt 主线 `luci` feed |
+| 1 | `luci-theme-vantage` | 默认主题（含中文语言包） | 第三方 feed `anothaDev/luci-theme-vantage` |
+| 2 | `luci-app-upnp` | 含两处上游 Bug 编译期修复（见七·补2） | ImmortalWrt `luci` feed |
+| 3 | `luci-app-ttyd` | 含 libwebsockets 5.1 秒退修复（见七·补2 附） | ImmortalWrt `luci` feed |
+| 4 | `luci-app-wol` | 网络唤醒（etherwake 本体） | ImmortalWrt `luci` feed |
+| 5 | `luci-app-omcproxy` | IGMPv3/MLDv2 组播代理（IPTV 组播，自带 LuCI 界面） | PonWrt 主线 `luci` feed |
+| 6 | `iStore`（`luci-app-store` 等 4 包） | 应用商店，源码编译集成（见七·补3） | `kenzok8/small-package` 只取 4 包 |
 
-> 已移除：`luci-app-natmap`（含笔误项 `luci-app-natmapt`）——本机有公网 IPv4，打洞无用；`luci-app-iptv`——其二层桥方案与联通 3300/4075 环境不适配，实际 IPTV 用独立脚本方案解决。
-
-其余应用（package-manager / upnp / autoreboot / ttyd / wol）在 PonWrt 自带的 `luci` 与 `packages` feed 里都有，**不需要另外加源**；只有主题和 airoha-npu 需要加 2 个 `src-git` 源（见 `feeds.addon`）。
+> **已移除**（r31）：`luci-app-airoha-npu`（NPU 状态面板，仅查看工具，不影响卸载本身）、`luci-app-autoreboot`（定时重启）；`feeds.addon` 同步删除 `naoki66/luci-app-airoha` 第三方源，只留 vantage 1 个第三方源。
+>
+> 其余应用（package-manager / upnp / ttyd / wol）在 PonWrt 自带的 `luci` 与 `packages` feed 里都有，**不需要另外加源**。
 
 ---
 
@@ -46,11 +44,10 @@
 | `luci-theme-vantage` | `luci-base` | 已有 |
 | `luci-app-package-manager` | `luci-base`、`apk-openssl` | 已有（PonWrt 用 apk，不是 opkg） |
 | `luci-app-upnp` | **`miniupnpd`、`rpcd-mod-ucode`** | upnp 本体必须装，否则页面开了不生效 |
-| `luci-app-autoreboot` | **`crond`**（busybox `CONFIG_BUSYBOX_CONFIG_CROND`） | 定时重启靠 crond，默认已开 |
 | `luci-app-ttyd` | **`ttyd`** | Web 终端本体 |
-| `luci-app-airoha-npu` | **`kmod-br-netfilter`**、`CONFIG_KERNEL_DEVMEM`、busybox `devmem`、`rpcd` | 读 AN7581 NPU/PPE 寄存器必须有 `/dev/mem` + `devmem`；默认 config 里 `kmod-br-netfilter` 是关的，已补 |
-| `luci-app-wol`（追加） | **`etherwake`** | 发送魔术包的本体，已补；官方默认关 |
-| `luci-app-omcproxy`（追加） | **`omcproxy`** | 组播代理本体，已补；PonWrt 主线自带 |
+| `luci-app-wol` | **`etherwake`** | 发送魔术包的本体，已补；官方默认关 |
+| `luci-app-omcproxy` | **`omcproxy`** | 组播代理本体，已补；PonWrt 主线自带 |
+| iStore | `curl`、`taskd`、`luci-lib-taskd`、`luci-lib-xterm`、`luci-compat` | 已补；`luci-app-store` 的 Makefile 依赖另行修正（见七·补3） |
 
 另外 `rpcd`、`rpcd-mod-ucode`、`rpcd-mod-file` 等官方配置里已经带上了。
 
@@ -58,10 +55,9 @@
 
 ## 三、中文怎么保证
 
-- 插件**全部有简体中文翻译**（`po/zh_Hans`），固件最终启用 11 个 `luci-i18n-*-zh-cn` 包：
+- 插件**全部有简体中文翻译**（`po/zh_Hans`），固件最终启用 9 个 `luci-i18n-*-zh-cn` 包：
   `base`、`firewall`、`package-manager`、`pon`（这 4 个官方 config 已带，故 `config.addon` 不重复写）＋
-  `upnp`、`autoreboot`、`ttyd`、`airoha-npu`、`vantage-theme` ＋
-  `wol`、`omcproxy`（追加）（这 7 个由 `config.addon` 显式选中）。
+  `upnp`、`ttyd`、`vantage-theme`、`wol`、`omcproxy`（这 5 个由 `config.addon` 显式选中）。
 - `CONFIG_LUCI_LANG_zh_Hans=y` 让 LuCI 构建系统生成中文语言包，官方 config 已开。
 - 首次启动脚本 `zzzz-custom` 把 `luci.main.lang` 设为 `zh_cn`，并把默认主题设为 Vantage。
   若少数页面仍显示英文，到 **系统 → 系统 → 语言和界面** 选「简体中文」即可（个别新版本 LuCI 语言值写成 `zh-cn`，把脚本里 `zh_cn` 改成 `zh-cn` 即可）。
@@ -73,9 +69,8 @@
 三处一起改，保证首次开机、恢复出厂、failsafe 都是这个地址：
 
 1. `.config`：`CONFIG_TARGET_PREINIT_IP` / `CONFIG_TARGET_PREINIT_BROADCAST`（`config.addon` 已含）；
-2. `package/base-files/files/bin/config_generate` 里 `ipad=${ipaddr:-"192.168.1.1"}` → `192.168.100.1`（脚本自动替换）；
-3. `files/etc/uci-defaults/zzzz-custom`：删除 `network.lan.ipaddr` 的 list 后重新 `add_list 192.168.100.1/24`，并设置语言与主题。
-   注意官方 `config_generate` 用的是 **add_list**，直接 `uci set` 会失败，所以脚本用「先 delete 再 add_list」。
+2. `package/base-files/files/bin/config_generate` 里默认 LAN IP 与默认时区（`ipad=${ipaddr:-"…"}` → `192.168.100.1`；`GMT0` → `CST-8`、`UTC` → `Asia/Shanghai`，脚本自动替换，双保险）；
+3. 注意官方 `config_generate` 对 LAN 用的是 **add_list**，运行时 `uci set` 会失败——所以 IP/时区全部在编译期改默认值，`zzzz-custom` 不再重复设置。
 
 ---
 
@@ -150,7 +145,7 @@ make defconfig && make -j$(nproc) download && make -j$(nproc)
 - 公开仓库、Ubuntu 24.04 runner，单个 job 上限 **6 小时**，`JOBS=2`（2 核 / 7GB 内存，避免 OOM）。
 - **两个独立 workflow**：`build.yml`（XG-040G-MD，tag `firmware-rN`）与 `build-hg5382a.yml`（HG5382A，tag `hg5382a-rN`）。并发组各自独立，互不取消。
 - 修改 `config.addon` / `feeds.addon` / `files/` / `build.sh` / `patches/` 再 push 会**同时触发两台编译**；也可在 Actions 页单独点某台的 **Run workflow** 手动重跑。
-- 编译流程：释放磁盘 → 装 76 个编译依赖 → 浅克隆 `pbs05/ponwrt` → 运行 `build.sh`（feeds / config / defconfig / download / make，纯净版无补丁注入）→ 收集固件 → 发布各自 Release。
+- 编译流程：释放磁盘 → 装 76 个编译依赖 → 浅克隆 `pbs05/ponwrt` → 运行 `build.sh`（feeds / config / iStore / ttyd 补丁 / UPnP 双修复 / defconfig / download / make）→ 收集固件 → 发布各自 Release。
 - 成功后**每台的 Release** 里下载对应固件（`*-squashfs-sysupgrade.itb` 升级、`*-initramfs-recovery.itb` 救砖）；Artifacts 分别为 `ponwrt-xg-040g-md-firmware` / `ponwrt-hg5382a-firmware`（保留 30 天）。
 - 失败时直接看 Actions 网页日志，常见失败点：feeds 拉取超时、磁盘不足、上游源码快照变动、Vantage 主题与 SNAPSHOT 不兼容、关键包未被 defconfig 选中。
 - **仓库里没有任何密钥**：workflow 使用 GitHub 自动注入的 `GITHUB_TOKEN`，推送用的 PAT 只存在于本地，不会写进仓库、日志或产物。
@@ -167,7 +162,7 @@ make defconfig && make -j$(nproc) download && make -j$(nproc)
 
 1. **Vantage 兼容性**：官方标注支持 OpenWrt **25.12 / 24.10**，`Snapshots` 为「Untested」。PonWrt 是 ImmortalWrt master 的 SNAPSHOT（内核 6.18），能编译但没经过官方验证。若刷好后主题白屏，SSH 里执行
    `uci set luci.main.mediaurlbase=/luci-static/bootstrap; uci commit luci` 换回默认主题，或去掉 `CONFIG_PACKAGE_luci-theme-vantage` 重编。
-2. **`luci-app-airoha-npu` 机型差异**：该插件原是给 Gemtek XR1710G / XG2010G 写的（同为 AN7581）。在 XG-040G-MD 上 NPU / PPE / 网口状态可用，但 WiFi、风扇等板块可能不适用或显示为空。
+2. **NPU 状态页（r31 起未装）**：`luci-app-airoha-npu` 已按清单移除，固件里没有 NPU/PPE 状态面板（只是查看工具，不影响 NPU/卸载硬件本身）。需要时加 `CONFIG_PACKAGE_luci-app-airoha-npu=y` 并在 `feeds.addon` 恢复 `naoki66/luci-app-airoha` 源重编（git 历史 r30 及之前有完整配置）。
 3. **`luci-app-vantage`（仪表盘）没装**：你只要了主题，主题可独立工作。若想要 dashboard，额外加
    `CONFIG_PACKAGE_luci-app-vantage=y` + `CONFIG_PACKAGE_luci-i18n-vantage-zh-cn=y`，并装上 `umdns`（可选，用于客户端名称）。
 4. **刷机风险**：PonWrt 官方强调，刷写或修改 PON 参数可能导致无法注册光网络、丢失原厂校准/身份数据。刷前务必**完整备份原厂固件与校准分区**，并确认操作符合当地运营商规定。
@@ -192,11 +187,13 @@ LuCI「服务 → 网络唤醒」，添加设备填名称 + MAC 地址，接口�
 1. **活动端口映射列表空白**：miniupnpd 2.3.11 起在 nft DNAT 规则插入 `counter packets N bytes N`，2022 年写死的正则要求 `dport` 后紧跟 `dnat`，导致列表空白（上游 [issue #9214](https://github.com/openwrt/luci/issues/9214)，PR #9200/#9269 至今未合并）。修复：`luci.upnp` 正则的 `dport ([0-9]+)` 与 `dnat` 之间加 `.*`，兼容有/无 counter。
 2. **description 存储型 XSS**：`upnp.js` 的 `s.render` 首次渲染把 `rule.descr` 裸字符串交给 `innerHTML`（CVE-2026-61875 漏补，[issue #9203](https://github.com/openwrt/luci/issues/9203)）。修复：该处改为 `'%h'.format(rule.descr)`；`poll_status` 那处上游已修，不动。
 
-### 附：luci-app-ttyd 网页终端秒退修复（r30 起已移除）
+### 附：luci-app-ttyd 网页终端秒退修复（r31 起恢复，编入固件）
 
-> **r30 说明**：纯净版不再包含此修复，ttyd 1.7.7 配 libwebsockets 5.1.0 时网页终端会**秒退打不开**（telnet 正常）。修复方法记录如下，需要时可从 git 历史（r29 及之前）取回 `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` 放回 ttyd 包的 `patches/` 目录：
+> **版本轨迹**：r20~r29 内置此修复 → r30 纯净版曾移除 → r31 按最终清单恢复。
 
 `luci-app-ttyd` 用的 `ttyd 1.7.7` 搭配 PonWrt 的 `libwebsockets 5.1.0` 时，日志出现 `Listening on port: 7681` 后立刻 `lws_context_destroy` 秒退。原因是 1.7.7 的 `main()` 用 `lws_service(context, 0)` 驱动事件循环，而 lws 5.1 改用 foreign event loop 后该调用立即返回、context 随之销毁。修复：把 `lws_service(context, 0)` 改为 `uv_run(server->loop, UV_RUN_DEFAULT)`，与 ttyd 上游 [commit fddd638](https://github.com/tsl0922/ttyd/commit/fddd63815631223a794f3474869d5685362d5017) 及 Gentoo/FreeBSD 的同款修复一致。
+
+实现：`patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch`，`build.sh` 的 `[2.1/7]` 步放入 ttyd 包的 `patches/` 目录（dry-run 验证补丁上下文后注入，版本漂移会告警），由 build system 在源码 prepare 阶段自动应用。
 
 ---
 
@@ -212,38 +209,39 @@ iStore（`luci-app-store`）**从源码编译进固件**，开机即用、无需
 
 ---
 
-## 七·补4、纯净版说明（r30：全部补丁与调优已移除）
+## 七·补4、版本说明（r31：重新来版）
 
-**r30 起固件 = pbs05/ponwrt 上游原样 + 界面个人化 + 插件集成**，不含任何内核补丁与网络栈调优。历史演进：
+**r31 起固件 = pbs05/ponwrt 上游原样 + 固定插件清单 + 默认主题/时区**，不含任何内核补丁与网络栈调优。历史演进：
 
 - **r23**：撤回照搬 `wuziwei/ponwrt-ZN504-HG5585F` 的性能调优（FullCone 982-985、BBR、MSS 钳制、NOTRACK、sysctl 等 14 项）。其中 `fullcone=2` 实测破坏 masquerade 导致 **IPv4 完全无法上网**，基础联网稳定优先于 NAT1 等增益。
 - **r25~r27**：加回 pbs05 上游 PR 体系的 bug 修复补丁（931 PPE WAN 卸载 / 932 网桥 FDB 下行卸载 / 947×2 QDMA SRAM 拥塞阈值 / 941×2 NPU sysfs 诊断 / 951×2 桥接 TTL 保持）并打开 `flow_offloading=1` + `flow_offloading_hw=1`。
 - **r28~r29**：IPTV 组播 CPU 优化（NOTRACK + br-iptv 显式关 snooping）。
-- **r30（当前）**：按用户决定**全部移除**，包括上述 bug 修复补丁与调优文件。网络栈行为完全跟随上游默认。
+- **r30**：按用户决定**全部移除**内核补丁与调优（含 ttyd 补丁）。
+- **r31（当前）**：按最终清单**重新来版**——插件精简为 1 主题 + 5 应用（去掉 airoha-npu、autoreboot，并从 feeds.addon 删掉 airoha 第三方源），恢复 ttyd 秒退修复。网络栈行为完全跟随上游默认。
 
-### r30 移除项与影响
+### r30/r31 保持移除的项与影响
 
-| 移除项 | 影响 |
+| 保持移除项 | 影响 |
 |---|---|
 | 931 / 932 + flow_offloading 开关 | **WAN PPE/NPU 硬件卸载失效**（上游默认不开 flowtable 硬件卸载，且无缺陷修复），NAT 行为仍是标准 masquerade |
-| 941×2 / 947×2 / 951×2 | NPU 面板诊断项缺失；QDMA 突发尾丢包；桥接 fastpath TTL 递减 |
-| ttyd 秒退修复 | 网页终端秒退（telnet/SSH 不受影响，恢复方法见七·补2 附） |
+| 941×2 / 947×2 / 951×2 | QDMA 突发尾丢包；桥接 fastpath TTL 递减（NPU 面板本身也随 airoha-npu 移除） |
 | SkyHigh 闪存补丁 | Winbond/华邦批次无影响；SkyHigh S35ML 批次如出现伪位翻转需找回（git 历史 r29） |
 | 组播 NOTRACK + 关 snooping 热插拔 | IPTV 播放时 CPU 占用略升（组播重新过 conntrack）；IPTV 功能本身不受影响（VLAN 过滤、omcproxy 是设备侧配置，snooping 上游默认即关闭） |
 | uhttpd max_requests=16 | LuCI 高频操作时可能略卡（上游默认 max_requests=3） |
 
-> 历史补丁文件均可从本仓库 git 历史（r29 及之前的 commit）找回。r30 仍保留的仅有：UPnP counter 正则 + XSS 修复（`build.sh [3.5/7]`，修上游 LuCI 未合并 bug）、iStore 源码集成、ccache（仅加快重编）。DHCP force 亦早已于 r24 移除。
+> 历史补丁文件均可从本仓库 git 历史（r30 及之前的 commit）找回。r31 编入的包级修复仅有：UPnP counter 正则 + XSS 双修复（`build.sh [3.5/7]`，修上游 LuCI 未合并 bug）、ttyd libwebsockets 5.1 秒退修复（`build.sh [2.1/7]` + 补丁文件）；另有 iStore 源码集成、ccache（仅加快重编）。DHCP force 亦早已于 r24 移除。
 
 ## 八、文件清单
 
 | 文件 | 用途 |
 |---|---|
-| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / UPnP 修复 / defconfig / download / make；**纯净版不含任何补丁注入**） |
-| `feeds.addon` | 2 行第三方 feed（vantage、airoha） |
+| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / ttyd 补丁 / UPnP 双修复 / defconfig / download / make；**无任何内核补丁与调优**） |
+| `feeds.addon` | 1 行第三方 feed（vantage） |
 | `config.addon` | 追加到 `.config` 的完整符号（插件、依赖、中文、IP、版本号、ccache） |
+| `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` | ttyd 秒退修复（build.sh 注入 ttyd 包 patches/） |
 | `files/etc/uci-defaults/zzzz-custom` | 首次开机设置（中文 / Vantage 主题 / 去 git hash，仅界面个人化） |
 | `.github/workflows/build.yml` | XG-040G-MD 云编译 workflow（tag `firmware-rN`，含 ccache/失败兜底） |
 | `.github/workflows/build-hg5382a.yml` | HG5382A 云编译 workflow（tag `hg5382a-rN`） |
 | `push.py` | 通过 GitHub Data API 把上述文件推送到编译仓库（含已删除路径的幂等清理） |
 
-> 历史文件（931/932/941/947/951/SkyHigh/ttyd 补丁、NOTRACK、热插拔脚本）已随 r30 移除，可从 git 历史 r29 找回。`version.uc` 编译期 overlay 早已删除，改由 `zzzz-custom` 首次开机时生成，避免触发 `package/base-files` 编译失败。iStore 已从旧的「运行时安装」改为源码编译集成。
+> 历史文件（931/932/941/947/951/SkyHigh 补丁、NOTRACK、热插拔脚本）已随 r30 移除，可从 git 历史 r29 找回。`version.uc` 编译期 overlay 早已删除，改由 `zzzz-custom` 首次开机时生成，避免触发 `package/base-files` 编译失败。iStore 已从旧的「运行时安装」改为源码编译集成。
