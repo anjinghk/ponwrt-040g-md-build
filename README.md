@@ -192,6 +192,14 @@ LuCI「服务 → 网络唤醒」，添加设备填名称 + MAC 地址，接口�
 1. **活动端口映射列表空白**：miniupnpd 2.3.11 起在 nft DNAT 规则插入 `counter packets N bytes N`，2022 年写死的正则要求 `dport` 后紧跟 `dnat`，导致列表空白（上游 [issue #9214](https://github.com/openwrt/luci/issues/9214)，PR #9200/#9269 至今未合并）。修复：`luci.upnp` 正则的 `dport ([0-9]+)` 与 `dnat` 之间加 `.*`，兼容有/无 counter。
 2. **description 存储型 XSS**：`upnp.js` 的 `s.render` 首次渲染把 `rule.descr` 裸字符串交给 `innerHTML`（CVE-2026-61875 漏补，[issue #9203](https://github.com/openwrt/luci/issues/9203)）。修复：该处改为 `'%h'.format(rule.descr)`；`poll_status` 那处上游已修，不动。
 
+### 附：luci-app-ttyd 网页终端秒退修复
+
+`luci-app-ttyd` 用的 `ttyd 1.7.7` 搭配 PonWrt 的 `libwebsockets 5.1.0` 时，日志出现 `Listening on port: 7681` 后立刻 `lws_context_destroy` 秒退，网页终端打不开（拒绝连接），但 telnet 正常。原因是 1.7.7 的 `main()` 用 `lws_service(context, 0)` 驱动事件循环，而 lws 5.1 改用 foreign event loop 后该调用立即返回、context 随之销毁。
+
+修复：`patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` 把 `lws_service(context, 0)` 改为 `uv_run(server->loop, UV_RUN_DEFAULT)`，直接跑 libuv 循环——与 ttyd 上游 [commit fddd638](https://github.com/tsl0922/ttyd/commit/fddd63815631223a794f3474869d5685362d5017) 及 Gentoo/FreeBSD 的同款修复一致。`build.sh` 的 `[2.1/7]` 步在 feeds install 后把补丁放入 ttyd 包的 `patches/` 目录，由 OpenWrt build system 在 prepare 阶段自动应用（带 dry-run 容错，版本漂移只告警不中止）。
+
+> **⚠️ r22 说明**：此补丁先前只准备好了本地文件，**从未成功推送到 GitHub**（仓库里该路径返回 404），因此之前编译出的固件根本不含 ttyd 修复、网页终端仍打不开。r22 已把补丁文件随 commit 一并推送，重编后才会真正生效。
+
 ---
 
 ## 七·补3、iStore 应用商店（源码编译集成）
@@ -206,40 +214,36 @@ iStore（`luci-app-store`）**从源码编译进固件**，开机即用、无需
 
 ---
 
-## 七·补4、网络性能优化（AN7581 / 内核 6.18 通用优化）
+## 七·补4、关于网络性能调优（r23 起已退回上游）
 
-两台机型与本优化参考实现同为 **Airoha AN7581 SoC + Linux 6.18 内核**，下列补丁都是 **SoC / 内核级** 的通用优化，与具体板级型号（DTS / PHY / 闪存 / VLAN）无关，因此可安全用于本机。WiFi 相关项不涉及（本机无 WiFi）：
+早期版本曾照搬 `wuziwei/ponwrt-ZN504-HG5585F` 的性能调优（PPE 硬件卸载 931/932、FullCone NAT 982-985、BBR、MSS 钳制、NOTRACK、sysctl 缓冲/conntrack、flow offload 等）。r23 起**全部撤回**，网络栈恢复 `pbs05/ponwrt` 上游默认值，原因：
 
-| 优化 | 落地位置 | 作用 |
+- 其中 `fullcone=2`（Broadcom FullCone 2）实测导致本机 **IPv4 出口 NAT 失效、IPv4 完全无法上网**（IPv6 正常），需 libnftnl/nftables/firewall4/内核四处补丁严丝合缝协同，任一环在 6.18 上未真正生效即破坏 masquerade；
+- 这些补丁多为 SoC/内核级改动，在版本漂移时可能引入难以定位的副作用；基础联网稳定优先于 NAT1 等增益。
+
+撤回内容：`build.sh` 不再注入任何性能补丁；`zzzz-custom`/`config.addon` 只保留基础定制；对应的 14 个补丁/配置文件已从源码树和推送清单中删除。
+
+**仍保留的修复**（不属于性能优化，是修上游 bug 或国内光猫环境必需）：
+
+| 保留项 | 落地位置 | 作用 |
 |---|---|---|
-| **PPE 硬件卸载 931/932** | `patches/airoha-6.18/` | 修 AN7581 PPPoE/IPv6/桥接从端口的硬件卸载缺陷，解决 WAN 方向卸载率为 0、全靠 CPU 软转的问题（你 NPU 面板截图 CDM2=0 的病根） |
-| **FullCone NAT 982-985**（Broadcom FullCone 2，内核方案） | `patches/generic-6.18/` 内核补丁 + `patches/pkg/` 用户态补丁 | NAT1，BT/迅雷/主机联机更稳；直接改内核 `nft_masq.c`/`nf_nat_masquerade.c`，编译进内核，开机用 `fullcone=2` 启用。这正是参考实现采用的方案（靠内核 PPE 硬件流卸载实现 FullCone 2）。已移除编译失败的独立 `fullconenat-nft` 模块——该模块是本项目误加的，参考实现并未使用，其 2023 源码不兼容 6.18 内核 |
-| **BBR 拥塞控制** | `config.addon` 的 `kmod-tcp-bbr` + sysctl | 高延迟链路吞吐更好 |
-| **缓冲区/队列/conntrack 调优** | `files/etc/sysctl.d/99-ponwrt-optimization.conf` | 初始缓冲 256KB 省内存、上限 4MB、netdev 队列 10000、conntrack 快速回收、网桥绕过 netfilter |
-| **MSS 钳制** | `files/etc/nftables.d/30-mss-clamp.nft` | 按链路 MTU 自动钳制 TCP MSS（PPPoE 1452），治微信朋友圈/CDN 转圈 |
-| **SSDP/WSD NOTRACK** | `zzzz-custom` | 广播发现包绕过 conntrack，防止表膨胀 |
-| **flow offload + FullCone 开关** | `zzzz-custom` | 开机自动打开硬件流卸载与 FullCone |
-| **ccache 编译缓存** | 两个 workflow + `CONFIG_CCACHE=y` | 重编从 1.5~3 小时降到 20~40 分钟 |
-
-**容错设计**：内核/包级补丁全部经 `patch --dry-run` 预检或 OpenWrt fuzz 机制；万一某补丁与上游版本不匹配，只会跳过该优化并告警，**不会导致整体编译失败**。包级补丁（nftables/libnftnl/firewall4）若版本对不上会自动跳过，此时 FullCone 可能不完整（但不影响基础功能）。
-
-> 说明：wuziwei README 宣称"16MB 缓冲 / 卸载率 90% / CPU 4%"，但他的**实际配置文件用的是 4MB 上限**，性能数字无法独立验证。本项目采用他的真实配置（4MB），不采用夸大的 16MB。
+| UPnP counter 正则 + description XSS | `build.sh` `[3.5/7]` | 修上游 LuCI 未合并的两个 bug（见七·补2） |
+| ttyd 网页终端秒退 | `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` | 修 ttyd 1.7.7 配 lws 5.1 秒退（见七·补2 附） |
+| DHCP force | `zzzz-custom` | 修光猫抢 DHCP 导致下挂设备拿不到 IPv4 |
+| SkyHigh SPI NAND 二次确认 | `patches/971-...`（仅 MD） | 硬件层伪位翻转修复，非性能优化 |
+| ccache | 两个 workflow + `CONFIG_CCACHE=y` | 仅加快重编、不改变固件内容 |
 
 ## 八、文件清单
 
 | 文件 | 用途 |
 |---|---|
-| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / UPnP 修复 / SkyHigh 补丁 / **性能优化补丁容错注入** / defconfig / download / make） |
+| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / UPnP 修复 / SkyHigh 补丁 / defconfig / download / make；不再注入性能补丁） |
 | `feeds.addon` | 2 行第三方 feed（vantage、airoha） |
-| `config.addon` | 追加到 `.config` 的完整符号（插件、依赖、中文、IP、版本号、BBR/FullCone/ccache） |
-| `files/etc/uci-defaults/zzzz-custom` | 首次开机设置（IP/中文/主题/去 hash/DHCP force + flow offload/FullCone/NOTRACK 开关） |
-| `files/etc/sysctl.d/99-ponwrt-optimization.conf` | 网络性能调优（缓冲/队列/BBR/conntrack/内存） |
-| `files/etc/nftables.d/30-mss-clamp.nft` | TCP MSS 钳制（治 PPPoE PMTU 黑洞） |
+| `config.addon` | 追加到 `.config` 的完整符号（插件、依赖、中文、IP、版本号、ccache；无 BBR/FullCone） |
+| `files/etc/uci-defaults/zzzz-custom` | 首次开机设置（IP/中文/主题/去 hash/DHCP force；网络栈保持上游默认） |
 | `patches/971-mtd-spinand-skyhigh-premature-ready.patch` | SkyHigh SPI NAND 二次确认补丁（仅 MD 用，基于 6.18.60，已实测干净应用） |
-| `patches/airoha-6.18/` | PPE 卸载补丁 931/932 |
-| `patches/generic-6.18/` | FullCone 内核补丁 982-985 |
-| `patches/pkg/` | FullCone 包级补丁（nftables/libnftnl/firewall4），配合内核补丁 982-985 使用；不含独立内核模块 |
-| `.github/workflows/build.yml` | XG-040G-MD 云编译 workflow（tag `firmware-rN`，含 ccache/补丁/失败兜底） |
+| `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` | ttyd 网页终端秒退修复（lws 5.1 兼容） |
+| `.github/workflows/build.yml` | XG-040G-MD 云编译 workflow（tag `firmware-rN`，含 ccache/失败兜底） |
 | `.github/workflows/build-hg5382a.yml` | HG5382A 云编译 workflow（tag `hg5382a-rN`，并行 NAND 不打闪存补丁） |
 
-> 注：`version.uc` 编译期 overlay 早已删除，改由 `zzzz-custom` 首次开机时生成，避免触发 `package/base-files` 编译失败。iStore 已从旧的「运行时安装」改为源码编译集成，旧的 `istore-reinstall.run` / `95-istore-auto-install` 两个文件已删除。
+> 注：`version.uc` 编译期 overlay 早已删除，改由 `zzzz-custom` 首次开机时生成，避免触发 `package/base-files` 编译失败。iStore 已从旧的「运行时安装」改为源码编译集成，旧的 `istore-reinstall.run` / `95-istore-auto-install` 两个文件已删除。r23 起照搬 wuziwei 的 14 个性能调优补丁/配置已全部移除。

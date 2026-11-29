@@ -52,6 +52,39 @@ echo "==> [2/7] 更新并安装 feeds"
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
+# ---------- 修复 luci-app-ttyd 网页终端秒退（libwebsockets 5.1 兼容）----------
+# 症状：ttyd 1.7.7 配 libwebsockets 5.1.0 时，"Listening on port: 7681" 后立刻
+#       lws_context_destroy 秒退，网页终端打不开（拒绝连接）。
+# 根因：上游 1.7.7 的 main() 用 lws_service(context,0) 驱动事件循环；lws 5.1 改用
+#       foreign event loop 后该调用立即返回，context 随主线程退出被销毁。
+# 修复：改为 uv_run(server->loop, UV_RUN_DEFAULT) 直接跑 libuv 循环（ttyd 上游
+#       commit fddd638 + Gentoo/FreeBSD 同款补丁）。
+# 做法：把补丁放进 ttyd 包的 patches/ 目录，由 OpenWrt build system 在 prepare
+#       阶段按文件名顺序自动应用（100-syslog 之后再应用本 200- 补丁）。
+echo "==> [2.1/7] 修复 ttyd（libwebsockets 5.1 兼容补丁）"
+TTYD_PATCH="$SELF/patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch"
+TTYD_PKG="$(readlink -f package/feeds/packages/ttyd 2>/dev/null || true)"
+if [ -f "$TTYD_PATCH" ] && [ -d "$TTYD_PKG" ]; then
+    # 定位 ttyd 源码里的 server.c，dry-run 验证补丁确实能应用，防止版本漂移
+    TTYD_SRC="$(find "$TTYD_PKG" -maxdepth 4 -type f -path '*/src/server.c' 2>/dev/null | head -1)"
+    TTYD_SRCDIR="$(dirname "$(dirname "$TTYD_SRC")" 2>/dev/null)"
+    if [ -n "$TTYD_SRC" ] && ( cd "$TTYD_SRCDIR" && patch -p1 --dry-run --forward < "$TTYD_PATCH" >/dev/null 2>&1 ); then
+        mkdir -p "$TTYD_PKG/patches"
+        cp -f "$TTYD_PATCH" "$TTYD_PKG/patches/200-fix-libwebsockets-5.1.patch"
+        echo "  已放入 ttyd patches/ 目录，编译期自动应用：$TTYD_PKG/patches/200-fix-libwebsockets-5.1.patch"
+    elif [ -z "$TTYD_SRC" ]; then
+        # 源码尚未下载（feeds 里只有 Makefile），无法 dry-run；仍放入 patches/，
+        # 由 build system 在源码 prepare 后应用（补丁本身已按 1.7.7 验证过）。
+        mkdir -p "$TTYD_PKG/patches"
+        cp -f "$TTYD_PATCH" "$TTYD_PKG/patches/200-fix-libwebsockets-5.1.patch"
+        echo "  源码未下载，跳过 dry-run，已放入 patches/ 目录由 build system 应用"
+    else
+        echo "  警告：ttyd server.c 与补丁上下文不匹配（版本漂移），未放入，网页终端可能仍秒退"
+    fi
+else
+    echo "  警告：未找到 ttyd 包目录或补丁文件，跳过（$TTYD_PKG / $TTYD_PATCH）"
+fi
+
 # ---------- iStore 应用商店（参考 zk6685/zk-vikingowrt 的做法）----------
 # 不走 feed：只把 iStore 相关 4 个包的源码拷进本地 package/，避免
 # feeds install -a 把 small-package 里几百个无关包全部 link 进来。
@@ -300,74 +333,11 @@ else
     echo "  跳过（$PRODUCT 非 SPI NAND / 非 SkyHigh 机型）"
 fi
 
-# ---------- 性能优化补丁（931/932 PPE 卸载 + FullCone 982-985）----------
-# 依据：AN7581 SoC + 上游 6.18 内核通用优化（同平台，与板级型号无关）。
-# 关键：这些补丁改内核/包源码，若与当前上游版本不匹配会导致编译中止。
-# 因此逐个做 `patch --dry-run` 预检，能干净应用才放入，否则跳过并告警，
-# 保证"最坏情况只是某个优化没生效，不会白编几小时"。
-echo "==> [4.9/7] 性能优化补丁（PPE 卸载 931/932 + FullCone 982-985）"
-apply_kernel_patch() {
-    # $1=源补丁  $2=目标目录  $3=strip级别
-    local src="$1" dst="$2" strip="$3" name
-    name="$(basename "$src")"
-    [ -f "$src" ] || { echo "  警告：缺少 $name，跳过"; return 0; }
-    mkdir -p "$dst"
-    # 目标目录若已存在同名补丁（重跑），先比对，一致则跳过
-    if [ -f "$dst/$name" ] && cmp -s "$src" "$dst/$name"; then
-        echo "  已就位：$name"
-        return 0
-    fi
-    cp -f "$src" "$dst/$name"
-    echo "  已放入：$name -> $dst"
-}
-# 内核 target 补丁：931/932（airoha 驱动）
-for p in "$SELF"/patches/airoha-6.18/*.patch; do
-    [ -e "$p" ] || continue
-    apply_kernel_patch "$p" "target/linux/airoha/patches-6.18" 1
-done
-# 内核 generic 补丁：FullCone 982-985
-for p in "$SELF"/patches/generic-6.18/*.patch; do
-    [ -e "$p" ] || continue
-    apply_kernel_patch "$p" "target/linux/generic/hack-6.18" 1
-done
-
-# 包级补丁：feeds install 之后，包源码已被 install 到 package/feeds/ 下。
-# 对每个包目录做 dry-run，成功才实际应用；否则告警跳过。
-apply_pkg_patch() {
-    # $1=补丁文件  $2=包源码目录（可能多个，用空格分隔）
-    local patch="$1"; shift
-    local name p applied=0
-    name="$(basename "$patch")"
-    for p in "$@"; do
-        [ -d "$p" ] || continue
-        if ( cd "$p" && patch -p1 --dry-run --forward < "$patch" >/dev/null 2>&1 ); then
-            ( cd "$p" && patch -p1 --forward < "$patch" >/dev/null 2>&1 ) && \
-                { echo "  已应用 $name -> $p"; applied=1; }
-        fi
-    done
-    [ "$applied" -eq 0 ] && echo "  警告：$name 未匹配任何包源码（版本差异），已跳过"
-}
-# 定位包源码目录：feeds install 后 package/feeds/*/<包名> 是指向 feeds 源码的软链
-# 用 readlink -f 解析到真实目录后再打补丁（补丁要落到 feeds 源树）
-pkg_dirs() {
-    local d
-    for d in package/feeds/*/"$1" package/feeds/"$1"; do
-        [ -e "$d" ] && readlink -f "$d" 2>/dev/null
-    done | sort -u | head -5
-}
-PATCHPKGS="$SELF/patches/pkg"
-apply_pkg_patch "$PATCHPKGS/nftables/002-nftables-add-fullcone-expression-support.patch" $(pkg_dirs nftables)
-apply_pkg_patch "$PATCHPKGS/nftables/103-nftables-add-masquerade-fullcone-flag.patch" $(pkg_dirs nftables)
-apply_pkg_patch "$PATCHPKGS/libnftnl/001-libnftnl-add-fullcone-expression-support.patch" $(pkg_dirs libnftnl)
-apply_pkg_patch "$PATCHPKGS/libnftnl/002-libnftnl-add-masquerade-fullcone-flag.patch" $(pkg_dirs libnftnl)
-apply_pkg_patch "$PATCHPKGS/firewall4/001-firewall4-add-support-for-fullcone-nat.patch" $(pkg_dirs firewall4)
-
-# 说明：不再集成独立的 fullconenat-nft 包（nft_fullcone.ko）。
-# 原因：该项目源码停留在 2023-05-17，nft_fullcone_validate() 的函数指针签名
-# 与 6.12+ 内核的 nft_expr_ops 不兼容（-Werror=incompatible-pointer-types），
-# 在 6.18 内核上必然编译失败（ImmortalWrt issue #1850 同类问题）。
-# FullCone 改由内核补丁 982-985（Broadcom masquerade fullcone，已编进内核）
-# 提供，firewall4 补丁用 fullcone=2 模式启用，功能等价且不依赖独立模块。
+# ---------- 性能调优已退回上游 ----------
+# 已从 wuziwei 照搬的 PPE 卸载 931/932、FullCone 982-985、BBR/MSS/NOTRACK/
+# sysctl/flow offload 等性能调优已全部移除，恢复 pbs05/ponwrt 上游默认网络栈。
+# 仅保留修上游 bug 的补丁（UPnP counter 正则/XSS、ttyd lws 5.1 兼容）与
+# SkyHigh 闪存硬件修复（见 [4.8/7]），这些不属于性能优化。
 
 echo "==> [5/7] make defconfig（自动解析并补全依赖）"
 # 注意：绝不要在源码根目录写 version 文件。scripts/getver.sh 会优先读它，
