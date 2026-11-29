@@ -348,17 +348,23 @@ fi
 # 这是修驱动 bug（不改变 NAT 行为），与已退回的 FullCone 无关。
 # 修复后 WAN 方向流量才能被 PPE/NPU 硬件卸载（NPU 面板 CDM2 硬件快速路径 > 0）。
 # 开关由 zzzz-custom 打开（flow_offloading=1 + flow_offloading_hw=1）。
-echo "==> [4.9/7] AN7581 PPE WAN 卸载修复补丁（内核 931，两机型通用）"
-AIROHA_PATCH="$SELF/patches/airoha-6.18/931-net-airoha-fix-wan-ipv6-pppoe-flow-offload.patch"
-AIROHA_DST="target/linux/airoha/patches-6.18/931-net-airoha-fix-wan-ipv6-pppoe-flow-offload.patch"
-[ -f "$AIROHA_PATCH" ] || { echo "错误：缺少 931 补丁 $AIROHA_PATCH" >&2; exit 1; }
+echo "==> [4.9/7] AN7581 PPE 卸载修复补丁（内核 931/932，两机型通用）"
+# 931: 修三层路由流误绑 L2 子流 / PPPoE ID 清零 / IPv6 假统计 / WAN MTU 未计 PPPoE 开销
+# 932: 修 WAN→LAN 下行流出口为 br-lan 网桥主设备被 airoha_is_valid_gdm_dev()
+#      拒绝（-EINVAL）的问题 —— 通过 br_fdb_find_port() 按 FDB 找到真实从端口，
+#      否则高达 88% 的下行流量回落 CPU 软转（NAS/SMB/大流量下载场景必需）
 mkdir -p target/linux/airoha/patches-6.18
-if [ -f "$AIROHA_DST" ] && cmp -s "$AIROHA_PATCH" "$AIROHA_DST"; then
-    echo "  已就位：931-net-airoha-fix-wan-ipv6-pppoe-flow-offload.patch"
-else
-    cp -f "$AIROHA_PATCH" "$AIROHA_DST"
-    echo "  已放入：$AIROHA_DST"
-fi
+for PATCH in "$SELF"/patches/airoha-6.18/*.patch; do
+    [ -e "$PATCH" ] || continue
+    NAME="$(basename "$PATCH")"
+    DST="target/linux/airoha/patches-6.18/$NAME"
+    if [ -f "$DST" ] && cmp -s "$PATCH" "$DST"; then
+        echo "  已就位：$NAME"
+    else
+        cp -f "$PATCH" "$DST"
+        echo "  已放入：$DST"
+    fi
+done
 
 echo "==> [5/7] make defconfig（自动解析并补全依赖）"
 # 注意：绝不要在源码根目录写 version 文件。scripts/getver.sh 会优先读它，
