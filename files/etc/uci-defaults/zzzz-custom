@@ -58,4 +58,22 @@ set uhttpd.main.max_connections='16'
 commit uhttpd
 UCIEOF
 
+# 7) IPTV 组播优化：br-iptv 桥开 IGMP 侦听 + 组播查询器（成对开，缺一不可）
+#    现象：IPTV 直播组播（15~25Mbps）在软件桥里泛洪到所有端口，且组播包
+#    全量过 conntrack，导致 sirq 软中断常驻 ~7%、闲置 CPU ~20%。
+#    修复：snooping 只把组播发给订户端口；querier 由网桥自己发 IGMP 查询
+#    维持组员表。注意：单开 snooping 不开 querier 会直接黑屏（实测），
+#    所以两项必须一起设。组播的 conntrack 开销由 nftables.d/40-iptv-
+#    mcast-notrack.nft 单独处理（NOTRACK）。
+#    提示：之后若用 IPTV 插件重新应用配置，需要重跑一次（插件可能重写
+#    网桥 device 段），重跑命令：
+#      sh /etc/uci-defaults/zzzz-custom 2>/dev/null || true
+for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)=device$/\1/p"); do
+    [ "$(uci -q get network.$s.name)" = "br-iptv" ] || continue
+    uci set network.$s.igmp_snooping='1'
+    uci set network.$s.multicast_querier='1'
+    echo "  br-iptv ($s): igmp_snooping=1, multicast_querier=1"
+done
+uci commit network
+
 exit 0

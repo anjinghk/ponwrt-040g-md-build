@@ -1,0 +1,17 @@
+#!/bin/sh
+# IPTV 网桥组播优化（热插拔兜底）
+# br-iptv 由 luci-app-iptv 在用户配置 IPTV 时才创建，首次开机的 uci-defaults
+# 可能找不到它。本脚本在网桥设备出现时即时设置运行时参数，保证生效。
+# uci 持久化层由 zzzz-custom 负责；这里是运行时双保险（与 931 的
+# flow_offloading 开关同样的持久化+运行时两层设计）。
+
+[ "$DEVNAME" = "br-iptv" ] || exit 0
+[ -d /sys/class/net/br-iptv ] || exit 0
+
+# multicast_snooping：组播只发往订户端口，不再泛洪整个桥
+# multicast_querier：网桥自己充当 IGMP 查询器，维持组员表
+#   （单开 snooping 不开 querier 会黑屏——实测确认过）
+echo 1 > /sys/class/net/br-iptv/multicast_snooping 2>/dev/null
+echo 1 > /sys/class/net/br-iptv/multicast_querier 2>/dev/null
+
+exit 0
