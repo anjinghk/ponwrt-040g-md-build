@@ -28,17 +28,24 @@ printf "%s\n" "export const revision = 'release', branch = 'LuCI';" \
 rm -f /tmp/luci-indexcache.*
 rm -rf /tmp/luci-modulecache/
 
-# 5) 强制本机在 LAN 口提供 DHCP（关键修复）
-#    现象：光猫 / FTTR 从设备等会在 LAN 广播域里发 DHCP 应答，
-#    dnsmasq 启动时用 dhcp_check 探测到后，会判定"该口已有 DHCP 服务器"
-#    并主动拒绝启动、不生成 dhcp-range，导致下挂设备全部拿不到 IPv4。
-#    option force 1 让 init 脚本跳过该探测，始终由本机在 LAN 口发地址。
-#    这是修上游 dnsmasq 与国内光猫环境冲突的补丁，保留。
-uci -q set dhcp.lan.force='1'
-uci commit dhcp
+# 说明：所有照搬 wuziwei 的性能调优（FullCone、BBR、MSS、NOTRACK、sysctl、
+# packet_steering/IGMP snooping 等）以及 DHCP force 等自定义网络改动，
+# 已全部退回 pbs05/ponwrt 上游默认，网络栈保持干净，避免引入副作用。
+# 本脚本只保留界面层面的定制（简体中文、Vantage 主题、去 git hash）。
 
-# 说明：原先照搬 wuziwei 的性能调优（flow offload/fullcone、packet_steering、
-# IGMP snooping、SSDP/WSD NOTRACK、sysctl 缓冲/BBR/conntrack）已全部退回
-# pbs05/ponwrt 上游默认值，网络栈保持干净，避免引入 IPv4 断网等副作用。
+# 5) 硬件流卸载开关（配合内核补丁 931 生效）
+#    931 修 AN7581 PPE 在 WAN/PPPoE/IPv6 方向的卸载缺陷，但上游默认不启用
+#    flowtable 硬件卸载，必须显式打开这两个开关才有 NPU 加速：
+#    - flow_offloading=1：软件流表（卸载的前提）
+#    - flow_offloading_hw=1：走 PPE/NPU 硬件快速路径（CDM2 卸载率由此 > 0）
+#    不改变 NAT 行为（仍标准 masquerade），与已退回的 FullCone 无关。
+#    注意：若 IPTV 组播出现卡顿，可先只关硬件卸载验证：
+#      uci set firewall.@defaults[0].flow_offloading_hw='0'
+#      uci commit firewall && /etc/init.d/firewall restart
+uci -q batch <<'UCIEOF'
+set firewall.@defaults[0].flow_offloading='1'
+set firewall.@defaults[0].flow_offloading_hw='1'
+commit firewall
+UCIEOF
 
 exit 0

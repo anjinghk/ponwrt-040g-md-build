@@ -334,10 +334,31 @@ else
 fi
 
 # ---------- 性能调优已退回上游 ----------
-# 已从 wuziwei 照搬的 PPE 卸载 931/932、FullCone 982-985、BBR/MSS/NOTRACK/
-# sysctl/flow offload 等性能调优已全部移除，恢复 pbs05/ponwrt 上游默认网络栈。
-# 仅保留修上游 bug 的补丁（UPnP counter 正则/XSS、ttyd lws 5.1 兼容）与
-# SkyHigh 闪存硬件修复（见 [4.8/7]），这些不属于性能优化。
+# 已从 wuziwei 照搬的 FullCone 982-985、BBR/MSS/NOTRACK/sysctl/flow offload
+# 等性能调优已全部移除，恢复 pbs05/ponwrt 上游默认网络栈（不含 NAT 行为变化）。
+# 仅保留修上游 bug 的补丁（见下）与 SkyHigh 闪存硬件修复（见 [4.8/7]）。
+
+# ---------- AN7581 PPE WAN IPv6/PPPoE 卸载修复（内核补丁 931）----------
+# 修上游 airoha 驱动三个真实缺陷（真机抓包 + SRAM 寄存器分析定位）：
+#   1) 三层路由 IPv6 报文误落入 L2 子流 → PPPoE Session ID 被清零、
+#      PSE_PORT 被改写到 NPU 端口 6 → 管线死锁、流量黑洞（掉到几十 KB/s）
+#   2) 提交 IPv6 子流时未保留 AIROHA_FOE_MAC_PPPOE_ID
+#   3) IPv6 路由条目读未经验证的 NPU 统计计数器会卡死 NPU 管线
+#   4) WAN MTU/帧长未计入 PPPoE(8B)+双 VLAN(8B) 开销 → 1500B 包被静默丢弃
+# 这是修驱动 bug（不改变 NAT 行为），与已退回的 FullCone 无关。
+# 修复后 WAN 方向流量才能被 PPE/NPU 硬件卸载（NPU 面板 CDM2 硬件快速路径 > 0）。
+# 开关由 zzzz-custom 打开（flow_offloading=1 + flow_offloading_hw=1）。
+echo "==> [4.9/7] AN7581 PPE WAN 卸载修复补丁（内核 931，两机型通用）"
+AIROHA_PATCH="$SELF/patches/airoha-6.18/931-net-airoha-fix-wan-ipv6-pppoe-flow-offload.patch"
+AIROHA_DST="target/linux/airoha/patches-6.18/931-net-airoha-fix-wan-ipv6-pppoe-flow-offload.patch"
+[ -f "$AIROHA_PATCH" ] || { echo "错误：缺少 931 补丁 $AIROHA_PATCH" >&2; exit 1; }
+mkdir -p target/linux/airoha/patches-6.18
+if [ -f "$AIROHA_DST" ] && cmp -s "$AIROHA_PATCH" "$AIROHA_DST"; then
+    echo "  已就位：931-net-airoha-fix-wan-ipv6-pppoe-flow-offload.patch"
+else
+    cp -f "$AIROHA_PATCH" "$AIROHA_DST"
+    echo "  已放入：$AIROHA_DST"
+fi
 
 echo "==> [5/7] make defconfig（自动解析并补全依赖）"
 # 注意：绝不要在源码根目录写 version 文件。scripts/getver.sh 会优先读它，

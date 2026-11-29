@@ -223,25 +223,28 @@ iStore（`luci-app-store`）**从源码编译进固件**，开机即用、无需
 
 撤回内容：`build.sh` 不再注入任何性能补丁；`zzzz-custom`/`config.addon` 只保留基础定制；对应的 14 个补丁/配置文件已从源码树和推送清单中删除。
 
-**仍保留的修复**（不属于性能优化，是修上游 bug 或国内光猫环境必需）：
+**仍保留的修复**（不属于性能优化，是修上游 bug 的补丁）：
 
 | 保留项 | 落地位置 | 作用 |
 |---|---|---|
 | UPnP counter 正则 + description XSS | `build.sh` `[3.5/7]` | 修上游 LuCI 未合并的两个 bug（见七·补2） |
 | ttyd 网页终端秒退 | `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` | 修 ttyd 1.7.7 配 lws 5.1 秒退（见七·补2 附） |
-| DHCP force | `zzzz-custom` | 修光猫抢 DHCP 导致下挂设备拿不到 IPv4 |
 | SkyHigh SPI NAND 二次确认 | `patches/971-...`（仅 MD） | 硬件层伪位翻转修复，非性能优化 |
+| **AN7581 PPE WAN 卸载修复（内核 931，r25 加回）** | `patches/airoha-6.18/931-...` + `build.sh` `[4.9/7]` + `zzzz-custom` flow offload 开关 | 修上游 airoha 驱动 4 处缺陷（L3 误落 L2 子流→PPPoE ID 清零→NPU 管线死锁、IPv6 NPU 统计卡死、WAN MTU 未计 PPPoE/VLAN 开销），是 WAN 方向（CDM2）硬件卸载为 0 的病根；只修驱动 bug、不改 NAT 行为，与已退回的 FullCone 无关 |
 | ccache | 两个 workflow + `CONFIG_CCACHE=y` | 仅加快重编、不改变固件内容 |
+
+> DHCP force 也已于 r24 移除，LAN DHCP 行为完全跟随上游默认。r25 单独加回了 931 卸载修复并打开 `flow_offloading=1` + `flow_offloading_hw=1`（上游默认不启用 flowtable，931 需要开关才能生效）；若 IPTV 组播出现卡顿，可单独关闭 `flow_offloading_hw` 验证。
 
 ## 八、文件清单
 
 | 文件 | 用途 |
 |---|---|
-| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / UPnP 修复 / SkyHigh 补丁 / defconfig / download / make；不再注入性能补丁） |
+| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / UPnP 修复 / SkyHigh 补丁 / PPE 卸载修复 931 / defconfig / download / make） |
 | `feeds.addon` | 2 行第三方 feed（vantage、airoha） |
 | `config.addon` | 追加到 `.config` 的完整符号（插件、依赖、中文、IP、版本号、ccache；无 BBR/FullCone） |
-| `files/etc/uci-defaults/zzzz-custom` | 首次开机设置（IP/中文/主题/去 hash/DHCP force；网络栈保持上游默认） |
+| `files/etc/uci-defaults/zzzz-custom` | 首次开机设置（中文/主题/去 hash + flow offload 开关；NAT 保持上游默认） |
 | `patches/971-mtd-spinand-skyhigh-premature-ready.patch` | SkyHigh SPI NAND 二次确认补丁（仅 MD 用，基于 6.18.60，已实测干净应用） |
+| `patches/airoha-6.18/931-net-airoha-fix-wan-ipv6-pppoe-flow-offload.patch` | AN7581 PPE WAN IPv6/PPPoE 卸载修复（两机型通用，r25 加回） |
 | `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` | ttyd 网页终端秒退修复（lws 5.1 兼容） |
 | `.github/workflows/build.yml` | XG-040G-MD 云编译 workflow（tag `firmware-rN`，含 ccache/失败兜底） |
 | `.github/workflows/build-hg5382a.yml` | HG5382A 云编译 workflow（tag `hg5382a-rN`，并行 NAND 不打闪存补丁） |
