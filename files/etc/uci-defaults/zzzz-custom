@@ -6,6 +6,10 @@
 #   - LAN IP / 时区：build.sh 修改 config_generate 的默认生成值
 #   - 版本号代号：build.sh 把 base-files 模板的 %R 换成代号（无 git hash）
 # 故本脚本不再重复设置这些，只处理必须走 UCI/运行时的项。
+#
+# 纯净版说明：本固件 = pbs05/ponwrt 上游原样 + 界面个人化 + 插件集成。
+# 不含任何内核补丁（931/932/941/947/951、SkyHigh 闪存）、不含性能调优
+# （NOTRACK、flow_offloading 开关、uhttpd 并发等），网络栈与上游完全一致。
 
 # 1) 界面强制简体中文（中文语言包已编进固件）
 uci -q set luci.main.lang='zh_cn'
@@ -27,50 +31,5 @@ printf "%s\n" "export const revision = 'release', branch = 'LuCI';" \
     > /usr/share/ucode/luci/version.uc
 rm -f /tmp/luci-indexcache.*
 rm -rf /tmp/luci-modulecache/
-
-# 说明：所有照搬 wuziwei 的性能调优（FullCone、BBR、MSS、NOTRACK、sysctl、
-# packet_steering/IGMP snooping 等）以及 DHCP force 等自定义网络改动，
-# 已全部退回 pbs05/ponwrt 上游默认，网络栈保持干净，避免引入副作用。
-# 本脚本只保留界面层面的定制（简体中文、Vantage 主题、去 git hash）。
-
-# 5) 硬件流卸载开关（配合内核补丁 931 生效）
-#    931 修 AN7581 PPE 在 WAN/PPPoE/IPv6 方向的卸载缺陷，但上游默认不启用
-#    flowtable 硬件卸载，必须显式打开这两个开关才有 NPU 加速：
-#    - flow_offloading=1：软件流表（卸载的前提）
-#    - flow_offloading_hw=1：走 PPE/NPU 硬件快速路径（CDM2 卸载率由此 > 0）
-#    不改变 NAT 行为（仍标准 masquerade），与已退回的 FullCone 无关。
-#    注意：若 IPTV 组播出现卡顿，可先只关硬件卸载验证：
-#      uci set firewall.@defaults[0].flow_offloading_hw='0'
-#      uci commit firewall && /etc/init.d/firewall restart
-uci -q batch <<'UCIEOF'
-set firewall.@defaults[0].flow_offloading='1'
-set firewall.@defaults[0].flow_offloading_hw='1'
-commit firewall
-UCIEOF
-
-# 6) uhttpd 并发请求 3→16（修 LuCI 卡顿）
-#    OpenWrt 默认 max_requests=3，LuCI 多页面并行加载 / 高频 RPC / 状态轮询
-#    时请求排队，表现为网页明显卡顿、状态数字半天刷不出来。
-#    提到 16 对路由器 CPU/内存开销可忽略（web 服务只在管理时使用）。
-uci -q batch <<'UCIEOF'
-set uhttpd.main.max_requests='16'
-set uhttpd.main.max_connections='16'
-commit uhttpd
-UCIEOF
-
-# 7) IPTV 网桥组播参数（r29 修正：显式关闭 snooping/querier）
-#    现象与结论（实测）：3300=业务/认证 VLAN，4075=组播 VLAN。标准结构是
-#    网桥 VLAN 过滤合并口（3300 PVID 认证 + 4075 未标记出向直播），此时
-#    机顶盒 IGMP 报告在 3300，snooping 会认为 4075 无订户而拦掉直播。
-#    两端口小桥靠 VLAN 内泛洪即可；组播 CPU 开销由 NOTRACK（40-iptv-
-#    mcast-notrack.nft）处理，不需要 snooping。
-#    若改为「组播 VLAN 单独成桥、盒口直连」的单 VLAN 结构，可手动把
-#    snooping/querier 打开（必须成对，单开必断）。
-for s2 in $(uci -q show network | sed -n "s/^network\.\([^.]*\)=device$/\1/p"); do
-    [ "$(uci -q get network.$s2.name)" = "br-iptv" ] || continue
-    uci set network.$s2.igmp_snooping='0'
-    uci set network.$s2.multicast_querier='0'
-done
-uci commit network
 
 exit 0

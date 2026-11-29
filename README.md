@@ -10,7 +10,7 @@
 | **FiberHome HG5382A** | AN7581 | 并行 NAND | `fiberhome_hg5382a` | `fiberhome_hg5382a` | `hg5382a-rN` |
 
 两台均：管理地址 **192.168.100.1**、界面 **简体中文**、主题 **Vantage**、全套插件（含 iStore/UPnP/omcproxy）。
-差异：**MD 打 SkyHigh 闪存补丁**（SPI NAND）；HG5382A 是并行 NAND，**不打**该补丁，刷机流程也不同（见第七节）。华邦闪存批次可能导致免拆刷机后无法启动的风险已知晓，按此方式编译，不因此做额外改动。
+**r30 起为纯净版**：两台的内核与网络栈均为 **pbs05/ponwrt 上游原样**，不注入任何内核补丁（此前 MD 机的 SkyHigh 闪存补丁也已移除，如该批次出现"伪位翻转"再从历史版本找回）；HG5382A 刷机流程不同（见第七节）。华邦闪存批次可能导致免拆刷机后无法启动的风险已知晓，按此方式编译，不因此做额外改动。
 
 > 切换机型只需设环境变量 `DEVICE`，其余配置、插件、主题全部共用。若你的机器是 AN7583 的 **XG-040G-MF**，请把 `configs/an7581.config` 换成 `configs/an7583.config`、`DEVICE` 换成 `nokia_xg-040g-mf-ubi`。
 
@@ -150,7 +150,7 @@ make defconfig && make -j$(nproc) download && make -j$(nproc)
 - 公开仓库、Ubuntu 24.04 runner，单个 job 上限 **6 小时**，`JOBS=2`（2 核 / 7GB 内存，避免 OOM）。
 - **两个独立 workflow**：`build.yml`（XG-040G-MD，tag `firmware-rN`）与 `build-hg5382a.yml`（HG5382A，tag `hg5382a-rN`）。并发组各自独立，互不取消。
 - 修改 `config.addon` / `feeds.addon` / `files/` / `build.sh` / `patches/` 再 push 会**同时触发两台编译**；也可在 Actions 页单独点某台的 **Run workflow** 手动重跑。
-- 编译流程：释放磁盘 → 装 76 个编译依赖 → 浅克隆 `pbs05/ponwrt` → 运行 `build.sh`（feeds / config / **SkyHigh 补丁（仅 MD）** / defconfig / download / make）→ 收集固件 → 发布各自 Release。
+- 编译流程：释放磁盘 → 装 76 个编译依赖 → 浅克隆 `pbs05/ponwrt` → 运行 `build.sh`（feeds / config / defconfig / download / make，纯净版无补丁注入）→ 收集固件 → 发布各自 Release。
 - 成功后**每台的 Release** 里下载对应固件（`*-squashfs-sysupgrade.itb` 升级、`*-initramfs-recovery.itb` 救砖）；Artifacts 分别为 `ponwrt-xg-040g-md-firmware` / `ponwrt-hg5382a-firmware`（保留 30 天）。
 - 失败时直接看 Actions 网页日志，常见失败点：feeds 拉取超时、磁盘不足、上游源码快照变动、Vantage 主题与 SNAPSHOT 不兼容、关键包未被 defconfig 选中。
 - **仓库里没有任何密钥**：workflow 使用 GitHub 自动注入的 `GITHUB_TOKEN`，推送用的 PAT 只存在于本地，不会写进仓库、日志或产物。
@@ -192,13 +192,11 @@ LuCI「服务 → 网络唤醒」，添加设备填名称 + MAC 地址，接口�
 1. **活动端口映射列表空白**：miniupnpd 2.3.11 起在 nft DNAT 规则插入 `counter packets N bytes N`，2022 年写死的正则要求 `dport` 后紧跟 `dnat`，导致列表空白（上游 [issue #9214](https://github.com/openwrt/luci/issues/9214)，PR #9200/#9269 至今未合并）。修复：`luci.upnp` 正则的 `dport ([0-9]+)` 与 `dnat` 之间加 `.*`，兼容有/无 counter。
 2. **description 存储型 XSS**：`upnp.js` 的 `s.render` 首次渲染把 `rule.descr` 裸字符串交给 `innerHTML`（CVE-2026-61875 漏补，[issue #9203](https://github.com/openwrt/luci/issues/9203)）。修复：该处改为 `'%h'.format(rule.descr)`；`poll_status` 那处上游已修，不动。
 
-### 附：luci-app-ttyd 网页终端秒退修复
+### 附：luci-app-ttyd 网页终端秒退修复（r30 起已移除）
 
-`luci-app-ttyd` 用的 `ttyd 1.7.7` 搭配 PonWrt 的 `libwebsockets 5.1.0` 时，日志出现 `Listening on port: 7681` 后立刻 `lws_context_destroy` 秒退，网页终端打不开（拒绝连接），但 telnet 正常。原因是 1.7.7 的 `main()` 用 `lws_service(context, 0)` 驱动事件循环，而 lws 5.1 改用 foreign event loop 后该调用立即返回、context 随之销毁。
+> **r30 说明**：纯净版不再包含此修复，ttyd 1.7.7 配 libwebsockets 5.1.0 时网页终端会**秒退打不开**（telnet 正常）。修复方法记录如下，需要时可从 git 历史（r29 及之前）取回 `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` 放回 ttyd 包的 `patches/` 目录：
 
-修复：`patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` 把 `lws_service(context, 0)` 改为 `uv_run(server->loop, UV_RUN_DEFAULT)`，直接跑 libuv 循环——与 ttyd 上游 [commit fddd638](https://github.com/tsl0922/ttyd/commit/fddd63815631223a794f3474869d5685362d5017) 及 Gentoo/FreeBSD 的同款修复一致。`build.sh` 的 `[2.1/7]` 步在 feeds install 后把补丁放入 ttyd 包的 `patches/` 目录，由 OpenWrt build system 在 prepare 阶段自动应用（带 dry-run 容错，版本漂移只告警不中止）。
-
-> **⚠️ r22 说明**：此补丁先前只准备好了本地文件，**从未成功推送到 GitHub**（仓库里该路径返回 404），因此之前编译出的固件根本不含 ttyd 修复、网页终端仍打不开。r22 已把补丁文件随 commit 一并推送，重编后才会真正生效。
+`luci-app-ttyd` 用的 `ttyd 1.7.7` 搭配 PonWrt 的 `libwebsockets 5.1.0` 时，日志出现 `Listening on port: 7681` 后立刻 `lws_context_destroy` 秒退。原因是 1.7.7 的 `main()` 用 `lws_service(context, 0)` 驱动事件循环，而 lws 5.1 改用 foreign event loop 后该调用立即返回、context 随之销毁。修复：把 `lws_service(context, 0)` 改为 `uv_run(server->loop, UV_RUN_DEFAULT)`，与 ttyd 上游 [commit fddd638](https://github.com/tsl0922/ttyd/commit/fddd63815631223a794f3474869d5685362d5017) 及 Gentoo/FreeBSD 的同款修复一致。
 
 ---
 
@@ -214,46 +212,38 @@ iStore（`luci-app-store`）**从源码编译进固件**，开机即用、无需
 
 ---
 
-## 七·补4、关于网络性能调优（r23 起已退回上游）
+## 七·补4、纯净版说明（r30：全部补丁与调优已移除）
 
-早期版本曾照搬 `wuziwei/ponwrt-ZN504-HG5585F` 的性能调优（PPE 硬件卸载 931/932、FullCone NAT 982-985、BBR、MSS 钳制、NOTRACK、sysctl 缓冲/conntrack、flow offload 等）。r23 起**全部撤回**，网络栈恢复 `pbs05/ponwrt` 上游默认值，原因：
+**r30 起固件 = pbs05/ponwrt 上游原样 + 界面个人化 + 插件集成**，不含任何内核补丁与网络栈调优。历史演进：
 
-- 其中 `fullcone=2`（Broadcom FullCone 2）实测导致本机 **IPv4 出口 NAT 失效、IPv4 完全无法上网**（IPv6 正常），需 libnftnl/nftables/firewall4/内核四处补丁严丝合缝协同，任一环在 6.18 上未真正生效即破坏 masquerade；
-- 这些补丁多为 SoC/内核级改动，在版本漂移时可能引入难以定位的副作用；基础联网稳定优先于 NAT1 等增益。
+- **r23**：撤回照搬 `wuziwei/ponwrt-ZN504-HG5585F` 的性能调优（FullCone 982-985、BBR、MSS 钳制、NOTRACK、sysctl 等 14 项）。其中 `fullcone=2` 实测破坏 masquerade 导致 **IPv4 完全无法上网**，基础联网稳定优先于 NAT1 等增益。
+- **r25~r27**：加回 pbs05 上游 PR 体系的 bug 修复补丁（931 PPE WAN 卸载 / 932 网桥 FDB 下行卸载 / 947×2 QDMA SRAM 拥塞阈值 / 941×2 NPU sysfs 诊断 / 951×2 桥接 TTL 保持）并打开 `flow_offloading=1` + `flow_offloading_hw=1`。
+- **r28~r29**：IPTV 组播 CPU 优化（NOTRACK + br-iptv 显式关 snooping）。
+- **r30（当前）**：按用户决定**全部移除**，包括上述 bug 修复补丁与调优文件。网络栈行为完全跟随上游默认。
 
-撤回内容：`build.sh` 不再注入任何性能补丁；`zzzz-custom`/`config.addon` 只保留基础定制；对应的 14 个补丁/配置文件已从源码树和推送清单中删除。
+### r30 移除项与影响
 
-**仍保留的修复**（不属于性能优化，是修上游 bug 的补丁）：
+| 移除项 | 影响 |
+|---|---|
+| 931 / 932 + flow_offloading 开关 | **WAN PPE/NPU 硬件卸载失效**（上游默认不开 flowtable 硬件卸载，且无缺陷修复），NAT 行为仍是标准 masquerade |
+| 941×2 / 947×2 / 951×2 | NPU 面板诊断项缺失；QDMA 突发尾丢包；桥接 fastpath TTL 递减 |
+| ttyd 秒退修复 | 网页终端秒退（telnet/SSH 不受影响，恢复方法见七·补2 附） |
+| SkyHigh 闪存补丁 | Winbond/华邦批次无影响；SkyHigh S35ML 批次如出现伪位翻转需找回（git 历史 r29） |
+| 组播 NOTRACK + 关 snooping 热插拔 | IPTV 播放时 CPU 占用略升（组播重新过 conntrack）；IPTV 功能本身不受影响（VLAN 过滤、omcproxy 是设备侧配置，snooping 上游默认即关闭） |
+| uhttpd max_requests=16 | LuCI 高频操作时可能略卡（上游默认 max_requests=3） |
 
-| 保留项 | 落地位置 | 作用 |
-|---|---|---|
-| UPnP counter 正则 + description XSS | `build.sh` `[3.5/7]` | 修上游 LuCI 未合并的两个 bug（见七·补2） |
-| ttyd 网页终端秒退 | `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` | 修 ttyd 1.7.7 配 lws 5.1 秒退（见七·补2 附） |
-| SkyHigh SPI NAND 二次确认 | `patches/971-...`（仅 MD） | 硬件层伪位翻转修复，非性能优化 |
-| **AN7581 PPE WAN 卸载修复（内核 931，r25 加回）** | `patches/airoha-6.18/931-...` + `build.sh` `[4.9/7]` + `zzzz-custom` flow offload 开关 | 修上游 airoha 驱动 4 处缺陷（L3 误落 L2 子流→PPPoE ID 清零→NPU 管线死锁、IPv6 NPU 统计卡死、WAN MTU 未计 PPPoE/VLAN 开销），是 WAN 方向（CDM2）硬件卸载为 0 的病根；只修驱动 bug、不改 NAT 行为，与已退回的 FullCone 无关 |
-| **AN7581 PPE 网桥 FDB 端口卸载修复（内核 932，r26 加回）** | `patches/airoha-6.18/932-...` + `build.sh` `[4.9/7]` | WAN→LAN 下行流出口是网桥主设备 br-lan，被 `airoha_is_valid_gdm_dev()` 拒绝建流表（-EINVAL），高达 88% 下行流量回落 CPU。932 用 `br_fdb_find_port()` 按目的 MAC 解析真实从端口后重建流表；NAS/SMB/BT 大流量场景必需。同为驱动缺陷修复，不改 NAT 行为 |
-| ccache | 两个 workflow + `CONFIG_CCACHE=y` | 仅加快重编、不改变固件内容 |
-
-> DHCP force 也已于 r24 移除，LAN DHCP 行为完全跟随上游默认。r25 加回 931、r26 加回 932、r27 加回 951+947+941，r29 加入 IPTV 组播优化（NOTRACK；br-iptv 显式关 snooping，合并口结构靠泛洪+NOTRACK），并打开 `flow_offloading=1` + `flow_offloading_hw=1`（上游默认不启用 flowtable，931 需要开关才能生效）；若 IPTV 组播出现卡顿，可单独关闭 `flow_offloading_hw` 验证。
+> 历史补丁文件均可从本仓库 git 历史（r29 及之前的 commit）找回。r30 仍保留的仅有：UPnP counter 正则 + XSS 修复（`build.sh [3.5/7]`，修上游 LuCI 未合并 bug）、iStore 源码集成、ccache（仅加快重编）。DHCP force 亦早已于 r24 移除。
 
 ## 八、文件清单
 
 | 文件 | 用途 |
 |---|---|
-| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / UPnP 修复 / SkyHigh 补丁 / PPE 卸载修复 931+932+941+947+951 / defconfig / download / make） |
+| `build.sh` | 一键编译脚本（`DEVICE` 切机型；feeds / config / iStore / UPnP 修复 / defconfig / download / make；**纯净版不含任何补丁注入**） |
 | `feeds.addon` | 2 行第三方 feed（vantage、airoha） |
-| `config.addon` | 追加到 `.config` 的完整符号（插件、依赖、中文、IP、版本号、ccache；无 BBR/FullCone） |
-| `files/etc/uci-defaults/zzzz-custom` | 首次开机设置（中文/主题/去 hash + flow offload 开关；NAT 保持上游默认） |
-| `patches/971-mtd-spinand-skyhigh-premature-ready.patch` | SkyHigh SPI NAND 二次确认补丁（仅 MD 用，基于 6.18.60，已实测干净应用） |
-| `patches/airoha-6.18/931-net-airoha-fix-wan-ipv6-pppoe-flow-offload.patch` | AN7581 PPE WAN IPv6/PPPoE 卸载修复（两机型通用，r25 加回） |
-| `patches/airoha-6.18/932-net-airoha-ppe-support-bridge-fdb-port-offload.patch` | AN7581 PPE 网桥 FDB 端口卸载修复，补全 WAN→LAN 下行加速（两机型通用，r26 加回） |
-| `patches/airoha-6.18/951-01/02-...` | pbs05 PR#82：桥接流硬件快路径保留 TTL/Hop Limit（932 的安全配套，保护 IPTV 桥接，r27 加回） |
-| `patches/airoha-6.18/947-lan/wan-sram-congestion` | pbs05 PR#64：AN7581 QDMA SRAM 拥塞丢包阈值初始化，治突发尾丢包（r27 加回） |
-| `patches/airoha-6.18/941-01/02-...` | pbs05 PR#72：NPU 固件信息 sysfs + IPv6 诊断元数据，配合 airoha-npu 面板（r27 加回） |
-| `files/etc/nftables.d/40-iptv-mcast-notrack.nft` | IPTV 组播 NOTRACK：UDP 组播绕过 conntrack，治 IPTV 播放时 CPU 偏高（r28 新增） |
-| `files/etc/hotplug.d/net/40-iptv-bridge-mcast` | br-iptv 出现时显式关闭 snooping/querier（多 VLAN 合并口结构下 snooping 会拦直播，r29 修正） |
-| `patches/pkg/ttyd/200-fix-libwebsockets-5.1.patch` | ttyd 网页终端秒退修复（lws 5.1 兼容） |
+| `config.addon` | 追加到 `.config` 的完整符号（插件、依赖、中文、IP、版本号、ccache） |
+| `files/etc/uci-defaults/zzzz-custom` | 首次开机设置（中文 / Vantage 主题 / 去 git hash，仅界面个人化） |
 | `.github/workflows/build.yml` | XG-040G-MD 云编译 workflow（tag `firmware-rN`，含 ccache/失败兜底） |
-| `.github/workflows/build-hg5382a.yml` | HG5382A 云编译 workflow（tag `hg5382a-rN`，并行 NAND 不打闪存补丁） |
+| `.github/workflows/build-hg5382a.yml` | HG5382A 云编译 workflow（tag `hg5382a-rN`） |
+| `push.py` | 通过 GitHub Data API 把上述文件推送到编译仓库（含已删除路径的幂等清理） |
 
-> 注：`version.uc` 编译期 overlay 早已删除，改由 `zzzz-custom` 首次开机时生成，避免触发 `package/base-files` 编译失败。iStore 已从旧的「运行时安装」改为源码编译集成，旧的 `istore-reinstall.run` / `95-istore-auto-install` 两个文件已删除。r23 起照搬 wuziwei 的 14 个性能调优补丁/配置已全部移除。
+> 历史文件（931/932/941/947/951/SkyHigh/ttyd 补丁、NOTRACK、热插拔脚本）已随 r30 移除，可从 git 历史 r29 找回。`version.uc` 编译期 overlay 早已删除，改由 `zzzz-custom` 首次开机时生成，避免触发 `package/base-files` 编译失败。iStore 已从旧的「运行时安装」改为源码编译集成。

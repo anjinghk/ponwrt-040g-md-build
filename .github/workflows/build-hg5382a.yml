@@ -1,7 +1,7 @@
 name: 编译 PonWrt HG5382A 固件
 
-# 独立于 XG-040G-MD 的编译与发布：HG5382A 是并行 NAND（非 SkyHigh SPI NAND），
-# 不打闪存补丁。两次编译互不影响，各自发布独立的 Release tag。
+# 独立于 XG-040G-MD 的编译与发布：HG5382A 是并行 NAND（非 SPI NAND）。
+# 纯净版（r30）起两个 workflow 均不注入任何补丁，两次编译互不影响，各自发布独立的 Release tag。
 on:
   workflow_dispatch:
     inputs:
@@ -91,12 +91,11 @@ jobs:
           export FW_NUMBER="$(TZ=Asia/Shanghai date +%Y.%m.%d)"
           export FW_CODE="r${{ github.run_number }}"
           echo "==> 固件版本：PonWrt ${FW_NUMBER} ${FW_CODE}"
-          echo "==> 机型：${DEVICE}（并行 NAND，不打闪存补丁）"
+          echo "==> 机型：${DEVICE}（纯净版，无补丁注入）"
           mkdir -p custom
           cp -v "$GITHUB_WORKSPACE"/build.sh "$GITHUB_WORKSPACE"/config.addon \
                 "$GITHUB_WORKSPACE"/feeds.addon custom/
           cp -rv "$GITHUB_WORKSPACE"/files custom/
-          cp -rv "$GITHUB_WORKSPACE"/patches custom/
           chmod +x custom/build.sh custom/files/etc/uci-defaults/zzzz-custom
           echo "并行编译数 JOBS=$JOBS"
           if ! ./custom/build.sh .; then
@@ -150,7 +149,7 @@ jobs:
             - 登录地址 `http://192.168.100.1`，简体中文，Vantage 主题
             - 插件：UPnP、Autoreboot、ttyd、airoha-npu、WOL、omcproxy（IPTV 组播）、iStore 应用商店
             - 时区：Asia/Shanghai（CST-8）
-            - 未打 SkyHigh 闪存补丁：HG5382A 是并行 NAND，不存在 SkyHigh 伪位翻转问题
+            - **纯净版（r30）**：内核与网络栈为 pbs05/ponwrt 上游原样，不含任何补丁与调优
 
             ## 刷机说明（以 pbs05/ponwrt 上游 HG5382A 定义为准，与 XG-040G-MD 不同）
             - 分区布局：并行 NAND 8bit，前 128KiB 为 `bl2`，其余是一个 UBI 分区，内含 `fip` / `ubootenv` / `ubootenv2` / `factory` / `fit` 五个卷；rootfs 放在 `fit` 卷（fitblk），升级包为 `sysupgrade.itb`
